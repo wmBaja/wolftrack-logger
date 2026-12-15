@@ -50,7 +50,7 @@ We have built a automated deployment system to install and update `wolftrack-log
 
 ## GPS CAN Telemetry
 
-The GPS service configures the NEO-F10N for 10 Hz Automotive UBX-NAV-PVT output, then sends each sample over the Linux SocketCAN virtual interface selected by `GPS_CAN_CHANNEL` (default: `vcan0`). The logger listens to both that interface and `CAN_CHANNEL` (default: `can0`), recording both sources in the same BLF. `vcan0` works across the separate GPS and logger processes without CAN hardware or a physical bus acknowledgement. Serial settings come from `GPS_SERIAL_PORT` and `GPS_BAUD_RATE` (defaults: `/dev/serial0`, `230400`).
+The optional GPS service configures the NEO-F10N for 10 Hz Automotive UBX-NAV-PVT output, then sends each sample over the Linux SocketCAN virtual interface selected by `GPS_CAN_CHANNEL` (default: `vcan0`). Set `GPS_ENABLED=false` in `.env` to disable GPS forwarding; the service exits successfully and systemd does not restart it. The logger listens to both that interface and `CAN_CHANNEL` (default: `can0`), recording both sources in the same BLF. `vcan0` works across the separate GPS and logger processes without CAN hardware or a physical bus acknowledgement. Serial settings come from `GPS_SERIAL_PORT` and `GPS_BAUD_RATE` (defaults: `/dev/serial0`, `230400`).
 
 The setup service creates `vcan0` at boot, even when physical CAN interfaces are present, and configures its MTU for CAN-FD when `CAN_FD=true`. By default, BLF channel 1 is assigned to the primary `CAN_CHANNEL` and channel 2 to `vcan0`. To transmit GPS frames on a physical bus in the future, set `GPS_CAN_CHANNEL` to that interface; frames then share that interface's BLF channel and physical transmission requires the usual connected CAN network.
 

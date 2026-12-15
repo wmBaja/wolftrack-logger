@@ -131,6 +131,10 @@ def _send_sample(bus: can.BusABC, parsed) -> None:
 
 
 def main() -> None:
+    if not env_bool("GPS_ENABLED", True):
+        print("GPS forwarding is disabled by GPS_ENABLED.")
+        return
+
     max_id = 0x1FFFFFFF if CAN_EXTENDED_ID else 0x7FF
     id_count = 1 if CAN_FD else 4
     if CAN_GPS_BASE_ID < 0 or CAN_GPS_BASE_ID + id_count - 1 > max_id:
