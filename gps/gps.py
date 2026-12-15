@@ -1,68 +1,186 @@
-import serial, pynmea2, io, can, subprocess, os
-from dotenv import load_dotenv, find_dotenv
+#!/usr/bin/env python3
+"""Configure the NEO-F10N and forward UBX NAV-PVT data to CAN."""
 
-# Automatically search for a .env file in the current directory or parent directories
+import os
+import struct
+import time
+
+import can
+import serial
+from dotenv import find_dotenv, load_dotenv
+from pyubx2 import UBXMessage, UBXReader, UBX_PROTOCOL
+
+
 load_dotenv(find_dotenv())
 
-can_channel = os.getenv('CAN_CHANNEL', 'can0')
-can_interface = os.getenv('CAN_INTERFACE', 'socketcan')
-can_fd = os.getenv('CAN_FD', 'false').lower() == 'true'
-is_extended_id = os.getenv('CAN_EXTENDED_ID', 'false').lower() == 'true'
-bitrate_switch = os.getenv('CAN_BITRATE_SWITCH', str(can_fd)).lower() == 'true'
 
-gps = serial.Serial(port="/dev/serial0", baudrate=230400, timeout=1)
-sio = io.TextIOWrapper(io.BufferedRWPair(gps, gps))
-bus = can.interface.Bus(channel=can_channel, interface=can_interface, fd=can_fd)
+def env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    return default if value is None else value.strip().lower() in {"1", "true", "yes", "on"}
 
-while True:
-    try:
-        line = sio.readline()
-        if not line.strip():
+
+GPS_SERIAL_PORT = os.getenv("GPS_SERIAL_PORT", "/dev/serial0")
+GPS_BAUD_RATE = int(os.getenv("GPS_BAUD_RATE", "230400"))
+GPS_CAN_CHANNEL = os.getenv("GPS_CAN_CHANNEL", "vcan0")
+CAN_INTERFACE = os.getenv("CAN_INTERFACE", "socketcan")
+CAN_FD = env_bool("CAN_FD", False)
+CAN_EXTENDED_ID = env_bool("CAN_EXTENDED_ID", False)
+CAN_BITRATE_SWITCH = env_bool("CAN_BITRATE_SWITCH", CAN_FD)
+CAN_GPS_BASE_ID = int(os.getenv("CAN_GPS_BASE_ID", "0x500"), 0)
+
+GPS_CONFIG = [
+    ("CFG_RATE_MEAS", 100),
+    ("CFG_RATE_NAV", 1),
+    ("CFG_NAVSPG_DYNMODEL", 4),
+    ("CFG_UART1OUTPROT_UBX", 1),
+    ("CFG_UART1OUTPROT_NMEA", 0),
+    ("CFG_MSGOUT_UBX_NAV_PVT_UART1", 1),
+]
+
+
+def configure_neo_f10n(ser: serial.Serial) -> bool:
+    """Configure 10 Hz Automotive NAV-PVT output in RAM and await its ACK."""
+    message = UBXMessage.config_set(layers=1, transaction=0, cfgData=GPS_CONFIG)
+    ser.reset_input_buffer()
+    ser.write(message.serialize())
+    ser.flush()
+
+    reader = UBXReader(ser, protfilter=UBX_PROTOCOL)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if not ser.in_waiting:
+            time.sleep(0.01)
             continue
-        msg = pynmea2.parse(line)
-
-        if not isinstance(msg, pynmea2.types.talker.RMC):
+        _, parsed = reader.read()
+        if parsed is None:
             continue
+        if parsed.identity == "ACK-ACK":
+            return True
+        if parsed.identity == "ACK-NAK":
+            return False
+    return False
 
-        print(repr(msg))
 
-        if msg.status == 'A' and msg.lat != '':
-            lat_raw = float(msg.lat)
-            lon_raw = float(msg.lon)
-            lat_deg = int(lat_raw / 100) + (lat_raw % 100) / 60
-            lon_deg = int(lon_raw / 100) + (lon_raw % 100) / 60
-            if msg.lat_dir == 'S': lat_deg = -lat_deg
-            if msg.lon_dir == 'W': lon_deg = -lon_deg
-            lat = int(lat_deg * 1e7)
-            lon = int(lon_deg * 1e7)
-            
-            # Speed is given in knots, convert to km/h and scale by 100
-            speed_knots = float(msg.spd_over_grnd) if msg.spd_over_grnd else 0.0
-            speed = int(speed_knots * 1.852 * 100)
+def _is_valid_fix(parsed) -> bool:
+    flags = getattr(parsed, "flags", None)
+    gnss_fix_ok = getattr(flags, "gnssFixOK", None)
+    if gnss_fix_ok is None:
+        # NAV-PVT fix types 2 and above represent a 2D/3D position fix.
+        return parsed.fixType >= 2
+    return bool(gnss_fix_ok) and parsed.fixType >= 2
+
+
+def _telemetry_values(parsed) -> tuple[int, int, int, int, int, int, int, int, int, bool]:
+    """Convert NAV-PVT fields to the documented CAN integer scales."""
+    return (
+        round(parsed.lat * 1e7),
+        round(parsed.lon * 1e7),
+        round(parsed.gSpeed * 0.36),  # mm/s to 0.01 km/h
+        round(parsed.headMot / 1000),  # 1e-5 degrees to 0.01 degrees
+        round(parsed.hMSL / 10),  # mm to 0.01 m
+        int(parsed.fixType),
+        int(parsed.diffSoln),
+        int(parsed.numSV),
+        int(parsed.hAcc),  # mm to 0.001 m
+        _is_valid_fix(parsed),
+    )
+
+
+def _send_sample(bus: can.BusABC, parsed) -> None:
+    lat, lon, speed, heading, altitude, fix_type, diff_soln, num_sv, h_acc, valid = (
+        _telemetry_values(parsed)
+    )
+    valid_byte = int(valid)
+
+    if CAN_FD:
+        # 26 data bytes plus padding to the valid 32-byte CAN-FD payload size.
+        payload = struct.pack(
+            "<iiIHiBBBBI6x",
+            lat,
+            lon,
+            speed,
+            heading,
+            altitude,
+            fix_type,
+            diff_soln,
+            num_sv,
+            valid_byte,
+            h_acc,
+        )
+        messages = [(CAN_GPS_BASE_ID, payload)]
+    else:
+        messages = [
+            (CAN_GPS_BASE_ID, struct.pack("<ii", lat, lon)),
+            (CAN_GPS_BASE_ID + 1, struct.pack("<IH2x", speed, heading)),
+            (CAN_GPS_BASE_ID + 2, struct.pack("<iI", altitude, h_acc)),
+            (
+                CAN_GPS_BASE_ID + 3,
+                struct.pack("<BBBB4x", valid_byte, fix_type, diff_soln, num_sv),
+            ),
+        ]
+
+    for arbitration_id, payload in messages:
+        message = can.Message(
+            arbitration_id=arbitration_id,
+            data=payload,
+            is_extended_id=CAN_EXTENDED_ID,
+            is_fd=CAN_FD,
+            bitrate_switch=CAN_BITRATE_SWITCH if CAN_FD else False,
+        )
+        bus.send(message, timeout=0.1)
+
+
+def main() -> None:
+    max_id = 0x1FFFFFFF if CAN_EXTENDED_ID else 0x7FF
+    id_count = 1 if CAN_FD else 4
+    if CAN_GPS_BASE_ID < 0 or CAN_GPS_BASE_ID + id_count - 1 > max_id:
+        raise ValueError(
+            f"CAN_GPS_BASE_ID must allow {id_count} {'extended' if CAN_EXTENDED_ID else 'standard'} ID(s)"
+        )
+
+    with serial.Serial(GPS_SERIAL_PORT, GPS_BAUD_RATE, timeout=1.0) as gps:
+        print(f"Configuring NEO-F10N on {GPS_SERIAL_PORT} at {GPS_BAUD_RATE} baud...")
+        if configure_neo_f10n(gps):
+            print("Configuration confirmed: 10 Hz Automotive UBX-NAV-PVT.")
         else:
-            lat = 0
-            lon = 0
-            speed = 0
+            print("Warning: no configuration ACK received; continuing to read NAV-PVT.")
 
-        # Combined 12-byte CAN FD message: lat (4B) + lon (4B) + speed (4B)
-        data = (
-            lat.to_bytes(4, 'little', signed=True) +
-            lon.to_bytes(4, 'little', signed=True) +
-            speed.to_bytes(4, 'little', signed=True)
-        )
-        can_msg = can.Message(
-            arbitration_id=0x500,
-            data=data,
-            is_extended_id=is_extended_id,
-            is_fd=can_fd,
-            bitrate_switch=bitrate_switch
-        )
-        bus.send(can_msg, timeout=0.1)
+        reader = UBXReader(gps, protfilter=UBX_PROTOCOL)
+        with can.interface.Bus(
+            channel=GPS_CAN_CHANNEL,
+            interface=CAN_INTERFACE,
+            fd=CAN_FD,
+        ) as bus:
+            print(
+                f"Sending GPS data to {GPS_CAN_CHANNEL} ({'CAN-FD' if CAN_FD else 'CAN 2.0'}), "
+                f"base ID 0x{CAN_GPS_BASE_ID:X}."
+            )
+            consecutive_can_errors = 0
+            last_can_error_log = 0.0
+            try:
+                while True:
+                    _, parsed = reader.read()
+                    if parsed is None or parsed.identity != "NAV-PVT":
+                        continue
+                    try:
+                        _send_sample(bus, parsed)
+                    except can.CanError as exc:
+                        consecutive_can_errors += 1
+                        now = time.monotonic()
+                        if now - last_can_error_log >= 5.0:
+                            print(
+                                f"CAN transmit failed ({consecutive_can_errors} consecutive samples; "
+                                f"dropping current sample): {exc}. Check {GPS_CAN_CHANNEL} state "
+                                "and CAN-FD settings."
+                            )
+                            last_can_error_log = now
+                    else:
+                        if consecutive_can_errors:
+                            print("CAN transmission recovered.")
+                            consecutive_can_errors = 0
+            except KeyboardInterrupt:
+                print("GPS CAN forwarding stopped.")
 
-        print(f"Sent: lat={lat/1e7:.6f}, lon={lon/1e7:.6f}, speed={speed/100:.2f} km/h")
 
-    except pynmea2.ParseError:
-        continue
-    except Exception as e:
-        print(f"Error: {e}")
-        continue
+if __name__ == "__main__":
+    main()

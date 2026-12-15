@@ -17,6 +17,7 @@ class CANConfig:
     
     interface: str = 'socketcan'
     channel: str = 'can0'
+    gps_channel: str = 'vcan0'
     bitrate: int = 500000
     fd: bool = True  # CAN-FD support
     data_bitrate: int = 2000000  # CAN-FD data phase bitrate
@@ -28,6 +29,7 @@ class CANConfig:
         return cls(
             interface=os.getenv('CAN_INTERFACE', 'socketcan'),
             channel=os.getenv('CAN_CHANNEL', 'can0'),
+            gps_channel=os.getenv('GPS_CAN_CHANNEL', 'vcan0'),
             bitrate=int(os.getenv('CAN_BITRATE', '500000')),
             fd=os.getenv('CAN_FD', 'true').lower() == 'true',
             data_bitrate=int(os.getenv('CAN_DATA_BITRATE', '2000000'))
@@ -42,6 +44,7 @@ class CANConfig:
     
     def __repr__(self) -> str:
         return (f"CANConfig(interface={self.interface}, channel={self.channel}, "
+                f"gps_channel={self.gps_channel}, "
                 f"bitrate={self.bitrate}, fd={self.fd}, data_bitrate={self.data_bitrate})")
 
 
@@ -213,6 +216,7 @@ class AppConfig:
             'can': {
                 'interface': self.can.interface,
                 'channel': self.can.channel,
+                'gps_channel': self.can.gps_channel,
                 'bitrate': self.can.bitrate,
                 'fd': self.can.fd,
                 'data_bitrate': self.can.data_bitrate

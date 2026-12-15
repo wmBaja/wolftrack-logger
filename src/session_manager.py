@@ -19,6 +19,33 @@ from utils.exceptions import (
 logger = get_logger(__name__)
 
 
+class _BLFChannelListener(can.Listener):
+    """Serialize writes to one BLF writer and assign a stable BLF channel."""
+
+    def __init__(self, writer: can.Logger, channel: int, write_lock: Lock):
+        self.writer = writer
+        self.channel = channel
+        self.write_lock = write_lock
+
+    def on_message_received(self, msg: can.Message) -> None:
+        channelled_msg = can.Message(
+            timestamp=msg.timestamp,
+            arbitration_id=msg.arbitration_id,
+            data=msg.data,
+            is_extended_id=msg.is_extended_id,
+            is_remote_frame=msg.is_remote_frame,
+            is_error_frame=msg.is_error_frame,
+            is_fd=msg.is_fd,
+            is_rx=msg.is_rx,
+            bitrate_switch=msg.bitrate_switch,
+            error_state_indicator=msg.error_state_indicator,
+            channel=self.channel,
+            check=False,
+        )
+        with self.write_lock:
+            self.writer.on_message_received(channelled_msg)
+
+
 def _validate_filename_template(template: str, allowed_placeholders: List[str] = None) -> bool:
     if allowed_placeholders is None:
         allowed_placeholders = [
@@ -38,8 +65,15 @@ def _validate_filename_template(template: str, allowed_placeholders: List[str] =
 
 
 class SessionManager:
-    def __init__(self, can_interface: CANInterface, dbc_manager: DBCManager, can_log_config: CANLogConfig):
+    def __init__(
+        self,
+        can_interface: CANInterface,
+        dbc_manager: DBCManager,
+        can_log_config: CANLogConfig,
+        can_interfaces: Optional[List[CANInterface]] = None,
+    ):
         self.can_interface = can_interface
+        self.can_interfaces = can_interfaces or [can_interface]
         self.dbc_manager = dbc_manager
         self.can_log_config = can_log_config
 
@@ -49,6 +83,8 @@ class SessionManager:
         self._output_file: Optional[Path] = None
 
         self._logger: Optional[can.Logger] = None
+        self._logger_listeners: List[Tuple[CANInterface, _BLFChannelListener]] = []
+        self._logger_write_lock = Lock()
         
         # Session statistics
         self._start_time: Optional[datetime] = None
@@ -88,8 +124,15 @@ class SessionManager:
                 if self.dbc_manager.is_loaded():
                     dbc_path = Path(self.dbc_manager.dbc_dir, f"{self.dbc_manager.dbc_name}.dbc")
 
-                if not self.can_interface.is_connected():
-                    self.can_interface.connect()
+                for interface in self.can_interfaces:
+                    if not interface.is_connected():
+                        try:
+                            interface.connect()
+                        except Exception as e:
+                            logger.warning(
+                                f"Unable to connect CAN channel {interface.config.channel}; "
+                                f"continuing with other channels: {e}"
+                            )
 
                 # self.can_interface.send_message(
                 #     self.can_interface.config.daq_messages['wake_up']
@@ -106,9 +149,21 @@ class SessionManager:
                 )
                 logger.info("CAN logger created")
 
-                # Add logger as listener to CAN interface
-                self.can_interface.add_listener(self._logger)
-                logger.debug("Logger added as listener")
+                # Fan in each available CAN channel to one serialized BLF writer.
+                for blf_channel, interface in enumerate(self.can_interfaces):
+                    if not interface.is_connected():
+                        continue
+                    listener = _BLFChannelListener(
+                        self._logger,
+                        blf_channel,
+                        self._logger_write_lock,
+                    )
+                    interface.add_listener(listener)
+                    self._logger_listeners.append((interface, listener))
+                    logger.info(
+                        f"BLF channel {blf_channel + 1} attached to "
+                        f"{interface.config.channel}"
+                    )
 
                 self._is_active = True
 
@@ -137,9 +192,12 @@ class SessionManager:
                 logger.info(f"Stopping session: {self._session_name}")
 
                 # Remove logger from listeners and stop it
+                for interface, listener in self._logger_listeners:
+                    interface.remove_listener(listener)
+                self._logger_listeners.clear()
                 if self._logger:
-                    self.can_interface.remove_listener(self._logger)
-                    self._logger.stop()
+                    with self._logger_write_lock:
+                        self._logger.stop()
                     self._logger = None
 
                 # Calculate duration
@@ -206,10 +264,19 @@ class SessionManager:
             'file_size_bytes': file_size,
             'can_connected': self.can_interface.is_connected(),
             'can_channel': self.can_interface.config.channel,
+            'can_channels': [
+                {
+                    'channel': interface.config.channel,
+                    'connected': interface.is_connected(),
+                }
+                for interface in self.can_interfaces
+            ],
             'can_bitrate': self.can_interface.config.bitrate,
             'dbc_loaded': self.dbc_manager.is_loaded(),
             'dbc_name': self.dbc_manager.dbc_name if self.dbc_manager.is_loaded() else None,
-            'active_listeners': len(self.can_interface.get_listeners())
+            'active_listeners': sum(
+                len(interface.get_listeners()) for interface in self.can_interfaces
+            )
         }
 
         return status
@@ -259,8 +326,11 @@ class SessionManager:
         """Cleanup after failed session start"""
         try:
             if self._logger:
-                self.can_interface.remove_listener(self._logger)
-                self._logger.stop()
+                for interface, listener in self._logger_listeners:
+                    interface.remove_listener(listener)
+                self._logger_listeners.clear()
+                with self._logger_write_lock:
+                    self._logger.stop()
                 self._logger = None
             if self._output_file and self._output_file.exists():
                 self._output_file.unlink()
