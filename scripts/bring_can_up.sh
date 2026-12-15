@@ -53,19 +53,24 @@ setup_can can0 && { echo "can0 configured successfully."; FOUND_IFACE=true; } ||
 setup_can can1 && { echo "can1 configured successfully."; FOUND_IFACE=true; } || echo "can1 not found or failed to configure."
 
 if [ "$FOUND_IFACE" = false ]; then
-    echo "No physical CAN interface found. Falling back to virtual CAN (vcan0)..."
-    
-    # Load the vcan kernel module if not already loaded
-    if ! lsmod | grep -q "^vcan"; then
-        modprobe vcan || { echo "ERROR: Failed to load vcan module. Cannot set up virtual CAN."; exit 1; }
-    fi
-    
-    # Create vcan0 if it doesn't already exist
-    if ! ip link show vcan0 > /dev/null 2>&1; then
-        ip link add dev vcan0 type vcan || { echo "ERROR: Failed to create vcan0."; exit 1; }
-    fi
-    
-    ip link set vcan0 up && echo "vcan0 configured successfully (virtual CAN)." || { echo "ERROR: Failed to bring up vcan0."; exit 1; }
+    echo "No physical CAN interface found. vcan0 will provide local virtual CAN."
 fi
+
+# Always provide vcan0, including when physical CAN interfaces are present.
+# SocketCAN vcan is shared by the separate GPS and logger services.
+modprobe vcan || { echo "ERROR: Failed to load vcan module."; exit 1; }
+if ! ip link show vcan0 > /dev/null 2>&1; then
+    ip link add dev vcan0 type vcan || { echo "ERROR: Failed to create vcan0."; exit 1; }
+else
+    ip link set dev vcan0 down 2>/dev/null || true
+fi
+
+if [ "${FD_ON,,}" = "true" ]; then
+    ip link set dev vcan0 mtu 72 || { echo "ERROR: Failed to enable CAN-FD MTU on vcan0."; exit 1; }
+else
+    ip link set dev vcan0 mtu 16 || { echo "ERROR: Failed to set CAN 2.0 MTU on vcan0."; exit 1; }
+fi
+
+ip link set dev vcan0 up && echo "vcan0 configured successfully for GPS frames." || { echo "ERROR: Failed to bring up vcan0."; exit 1; }
 
 exit 0

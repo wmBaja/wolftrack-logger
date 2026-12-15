@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -153,7 +153,7 @@ name = "cffi"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
+    { name = "pycparser" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz", hash = "sha256:44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529", size = 523588, upload-time = "2025-09-08T23:24:04.541Z" }
 wheels = [
@@ -765,6 +765,27 @@ wheels = [
 ]
 
 [[package]]
+name = "pynmeagps"
+version = "1.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/92/a66e6098df430c5d9e9e9fa47c6fbfcceb6e00eb52099cfee0c54557c558/pynmeagps-1.2.1.tar.gz", hash = "sha256:0310de1e2d7c96dc76b3fe22e2938aeadb5ea515963c8ba681d9ad0c555228fe", size = 102063, upload-time = "2026-12-06T10:32:35.882Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5b/8b/8fd8e25e938f902d08bb08f8e2e5d7299634bb60d92010cef6e92424e086/pynmeagps-1.2.1-py3-none-any.whl", hash = "sha256:06c81f741232cb5c7355ada30d5cab354a119bc4e56c28b9b143c0627c423f93", size = 65348, upload-time = "2026-12-06T10:32:34.449Z" },
+]
+
+[[package]]
+name = "pyrtcm"
+version = "1.2.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pynmeagps" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/67/e8/468bcbb4b70e8ba87aa53954a59d430475cbc184c0461dd8bbad68085069/pyrtcm-1.2.4.tar.gz", hash = "sha256:7ebbb0227aa3a000928806f6755d74c37aecb9b986354e6019cd024747e6827a", size = 103389, upload-time = "2026-12-14T08:24:07.602Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/f6/4c575549b0710195f853b7c0d9d1b6910fa89a494a49426cd75aaec22745/pyrtcm-1.2.4-py3-none-any.whl", hash = "sha256:788d83a4ac95d43d873cbf389935f8c12b84d2fd845ddb57e9fa066c875ed7aa", size = 44885, upload-time = "2026-12-14T08:24:06.418Z" },
+]
+
+[[package]]
 name = "pyserial"
 version = "3.5"
 source = { registry = "https://pypi.org/simple" }
@@ -822,6 +843,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef3d94b6ec08bbcabd04a72018415dcb29e588514bba8/python_dotenv-1.2.2.tar.gz", hash = "sha256:2c371a91fbd7ba082c2c1dc1f8bf89ca22564a087c2c287cd9b662adde799cf3", size = 50135, upload-time = "2026-03-01T16:00:26.196Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", hash = "sha256:1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a", size = 22101, upload-time = "2026-03-01T16:00:25.09Z" },
+]
+
+[[package]]
+name = "pyubx2"
+version = "1.4.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pynmeagps" },
+    { name = "pyrtcm" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e3/d0/a94dce9c0357c7eec9fcca3b2ef38c4e3f6e7ef3f1acc3f0e16242909a22/pyubx2-1.4.2.tar.gz", hash = "sha256:487391295db44f2171136bc1a0428adb3a1761448632da91cdef27b9a6df95d7", size = 179566, upload-time = "2026-12-04T08:43:48.937Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/37/2e/5b91ff9c0195e7dd9733b3bc83095094c4be0ecb4342db828adbb12160ad/pyubx2-1.4.2-py3-none-any.whl", hash = "sha256:9d805d979e4e871c5e1290ee4a87b26b924d89bbecf5e3410208b9a4e7be6bcf", size = 79739, upload-time = "2026-12-04T08:43:47.359Z" },
 ]
 
 [[package]]
@@ -950,6 +984,7 @@ dependencies = [
     { name = "pyserial" },
     { name = "python-can" },
     { name = "python-dotenv" },
+    { name = "pyubx2" },
     { name = "pyzmq" },
     { name = "zeroconf" },
 ]
@@ -973,6 +1008,7 @@ requires-dist = [
     { name = "pyserial", specifier = ">=3.5" },
     { name = "python-can", specifier = ">=4.6.1" },
     { name = "python-dotenv", specifier = ">=1.1.1" },
+    { name = "pyubx2", specifier = ">=1.4.2" },
     { name = "pyzmq", specifier = ">=27.1.0" },
     { name = "zeroconf", specifier = ">=0.148.0" },
 ]

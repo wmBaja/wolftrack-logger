@@ -48,6 +48,39 @@ We have built a automated deployment system to install and update `wolftrack-log
    ```
    *The script will securely transfer the codebase to the Pi, install all system packages, configure the CAN/RTC boot overlays, create the systemd service, and finally convert the Pi into an offline Access Point named `Wolftrack`.*
 
+## GPS CAN Telemetry
+
+The GPS service configures the NEO-F10N for 10 Hz Automotive UBX-NAV-PVT output, then sends each sample over the Linux SocketCAN virtual interface selected by `GPS_CAN_CHANNEL` (default: `vcan0`). The logger listens to both that interface and `CAN_CHANNEL` (default: `can0`), recording both sources in the same BLF. `vcan0` works across the separate GPS and logger processes without CAN hardware or a physical bus acknowledgement. Serial settings come from `GPS_SERIAL_PORT` and `GPS_BAUD_RATE` (defaults: `/dev/serial0`, `230400`).
+
+The setup service creates `vcan0` at boot, even when physical CAN interfaces are present, and configures its MTU for CAN-FD when `CAN_FD=true`. By default, BLF channel 1 is assigned to the primary `CAN_CHANNEL` and channel 2 to `vcan0`. To transmit GPS frames on a physical bus in the future, set `GPS_CAN_CHANNEL` to that interface; frames then share that interface's BLF channel and physical transmission requires the usual connected CAN network.
+
+`CAN_GPS_BASE_ID` defaults to `0x500`. All fields are little-endian. Coordinates are signed degrees × 10⁷; speed is km/h × 100; heading is degrees × 100; altitude is signed meters × 100; and horizontal accuracy is meters × 1000. `Valid` is 1 only when NAV-PVT reports a usable 2D/3D fix. Invalid samples are still sent with their reported values and `Valid=0`.
+
+With `CAN_FD=true`, one 32-byte frame is sent at the base ID:
+
+| Bytes | Field | Encoding |
+| --- | --- | --- |
+| 0–3 | Latitude | signed 32-bit |
+| 4–7 | Longitude | signed 32-bit |
+| 8–11 | Speed | unsigned 32-bit |
+| 12–13 | Heading | unsigned 16-bit |
+| 14–17 | Altitude (MSL) | signed 32-bit |
+| 18 | Fix type | unsigned 8-bit |
+| 19 | Differential solution | unsigned 8-bit |
+| 20 | Satellite count | unsigned 8-bit |
+| 21 | Valid | unsigned 8-bit |
+| 22–25 | Horizontal accuracy | unsigned 32-bit |
+| 26–31 | Reserved | zero-filled |
+
+With `CAN_FD=false`, four 8-byte frames are sent at the base ID through base ID + 3:
+
+| ID offset | Bytes 0–7 |
+| --- | --- |
+| +0 | Latitude (signed 32-bit), longitude (signed 32-bit) |
+| +1 | Speed (unsigned 32-bit), heading (unsigned 16-bit), 2 reserved bytes |
+| +2 | Altitude (signed 32-bit), horizontal accuracy (unsigned 32-bit) |
+| +3 | Valid, fix type, differential solution, satellite count, 4 reserved bytes |
+
 ### 2. Pushing Updates (Offline)
 1. Connect your host computer to the `Wolftrack` Wi-Fi network broadcasted by the Pi.
 2. Make your code changes locally.
