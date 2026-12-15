@@ -148,10 +148,12 @@ def deploy(target_ssh, is_setup):
                 f"cd {remote_dest_arg} && "
                 "remote_user=$(id -un) && "
                 f"sudo bash scripts/install_services.sh {remote_dest_arg} \"$remote_user\" && "
-                f"sudo systemctl restart {services} && echo '' && sudo systemctl status {services} --no-pager"
+                f"sudo systemctl restart {services} && echo '' && "
+                f"sudo systemctl status {shlex.quote(project_name)} --no-pager && "
+                "echo \"GPS service state: $(sudo systemctl show wolftrack-gps --property=ActiveState --value)\""
             )
             run_cmd(["ssh", "-t", target_ssh, update_cmd])
-            print_success(f"Update complete! {project_name} and wolftrack-gps services restarted.")
+            print_success(f"Update complete! {project_name} and wolftrack-gps service states refreshed.")
 
     finally:
         # Cleanup local archive
