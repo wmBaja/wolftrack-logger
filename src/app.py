@@ -11,7 +11,7 @@ import socket
 import sys
 import threading
 
-from config import AppConfig
+from config import AppConfig, CANConfig
 from logging_config import setup_logging, get_logger
 from can_interface import CANInterface
 from dbc_manager import DBCManager
@@ -68,6 +68,19 @@ class CANLoggerApp:
 
         # CAN Interface
         self.can_interface = CANInterface(self.config.can)
+        self.gps_can_interface = CANInterface(CANConfig(
+            interface='socketcan',
+            channel=self.config.can.gps_channel,
+            bitrate=self.config.can.bitrate,
+            fd=self.config.can.fd,
+            data_bitrate=self.config.can.data_bitrate,
+        ))
+        self.can_interfaces = [self.can_interface]
+        if (
+            self.config.can.interface != 'socketcan'
+            or self.config.can.channel != self.config.can.gps_channel
+        ):
+            self.can_interfaces.append(self.gps_can_interface)
 
         # DBC Manager
         self.dbc_manager = DBCManager(self.config.canlog.dbc_dir)
@@ -90,7 +103,8 @@ class CANLoggerApp:
         self.session_manager = SessionManager(
             self.can_interface,
             self.dbc_manager,
-            self.config.canlog
+            self.config.canlog,
+            can_interfaces=self.can_interfaces,
         )
 
         # Hardware Manager
@@ -152,17 +166,27 @@ class CANLoggerApp:
         logger.info("="*70)
 
         try:
-            if not self.can_interface.is_connected():
-                self.can_interface.connect()
-            
-            # Attach the ZMQ listener now that CAN is connected
-            if getattr(self, 'stream_listener', None):
-                self.can_interface.add_listener(self.stream_listener)
-                logger.info("ZMQ stream listener attached to active CAN interface")
+            for interface in self.can_interfaces:
+                try:
+                    if not interface.is_connected():
+                        interface.connect()
+                    if getattr(self, 'stream_listener', None):
+                        interface.add_listener(self.stream_listener)
+                        logger.info(
+                            f"ZMQ stream listener attached to {interface.config.channel}"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"CAN interface {interface.config.channel} unavailable; "
+                        f"continuing with other channels: {e}"
+                    )
 
-            self.can_interface.send_message(
-                self.can_interface.config.daq_messages['standby']
-            )
+            if self.can_interface.is_connected():
+                self.can_interface.send_message(
+                    self.can_interface.config.daq_messages['standby']
+                )
+            else:
+                logger.warning("Physical CAN channel unavailable; starting in GPS-only-capable mode")
 
             self.flask_app.run(
                 host=self.config.flask.host,
@@ -211,6 +235,13 @@ class CANLoggerApp:
             if self.can_interface.is_connected():
                 logger.info("Disconnecting CAN interface...")
                 self.can_interface.disconnect()
+
+            if (
+                self.gps_can_interface is not self.can_interface
+                and self.gps_can_interface.is_connected()
+            ):
+                logger.info("Disconnecting GPS virtual CAN interface...")
+                self.gps_can_interface.disconnect()
 
             logger.info("Cleanup complete")
             logger.info("="*70)

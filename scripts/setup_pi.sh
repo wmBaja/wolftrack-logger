@@ -82,25 +82,24 @@ dtoverlay=i2c-rtc,ds3231
 EOF
 fi
 
+# UART for GPS
+if ! grep -q "enable_uart=1" "$CONFIG_TXT"; then
+    echo "Enabling UART for GPS module..."
+    cat << EOF >> "$CONFIG_TXT"
+
+# Enable UART for GPS module on /dev/serial0
+enable_uart=1
+EOF
+fi
+
+# Disable the serial console so /dev/serial0 is free for the GPS
+echo "Disabling serial console on /dev/serial0..."
+raspi-config nonint do_serial_cons 1
+
 # 5. Systemd Services
 echo -e "\n${BLUE}[5/6] Setting up Systemd Services...${NC}"
 
-# CAN Interface Setup Service
-echo "Installing CAN network setup service..."
-chmod +x scripts/bring_can_up.sh
-sed -e "s|{{WORKING_DIR}}|$(pwd)|g" \
-    scripts/can0-setup.service.template > /etc/systemd/system/can0-setup.service
-systemctl daemon-reload
-systemctl enable can0-setup.service
-
-# Wolftrack Logger App Service
-echo "Installing Wolftrack Logger service..."
-sed -e "s|{{WORKING_DIR}}|$(pwd)|g" \
-    -e "s|{{USER}}|$SUDO_USER|g" \
-    scripts/wolftrack-logger.service.template > /etc/systemd/system/wolftrack-logger.service
-
-systemctl daemon-reload
-systemctl enable wolftrack-logger.service
+bash scripts/install_services.sh "$(pwd)" "$SUDO_USER"
 
 # 6. Access Point Setup
 echo -e "\n${BLUE}[6/6] Configuring Wi-Fi Access Point...${NC}"
